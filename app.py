@@ -194,5 +194,241 @@ class Doc(FPDF):
         self.set_font("Helvetica", "", 8)
         self.set_text_color(110, 120, 135)
         self.cell(0, 6, f"{self.biz} - Loan Agreement - Page {self.page_no()}", align="C")
+def h(pdf, text):
+    pdf.ln(2)
+    pdf.set_font("Helvetica", "B", 11)
+    pdf.set_text_color(*NAVY)
+    pdf.cell(0, 7, text, new_x="LMARGIN", new_y="NEXT")
+    pdf.set_draw_color(*AMBER)
+    pdf.line(pdf.l_margin, pdf.get_y(), pdf.l_margin + 30, pdf.get_y())
+    pdf.ln(2)
+    pdf.set_text_color(20, 32, 47)
+
+
+def kv(pdf, k, v):
+    pdf.set_font("Helvetica", "", 9.5)
+    pdf.cell(70, 6, k, border="B")
+    pdf.set_font("Helvetica", "B", 9.5)
+    pdf.cell(0, 6, v, border="B", new_x="LMARGIN", new_y="NEXT")
+
+
+def make_pdf(biz, lic, borrower, addr, email, principal, months, first, r, rows, signer, bank=""):
+    pdf = Doc(format="A4")
+    pdf.biz, pdf.lic = biz, lic
+    pdf.set_margins(12, 12, 12)
+    pdf.set_auto_page_break(True, 16)
+    pdf.add_page()
+    pdf.set_font("Helvetica", "B", 14)
+    pdf.cell(0, 9, "Closed-End Installment Loan Agreement", new_x="LMARGIN", new_y="NEXT")
+    pdf.set_font("Helvetica", "", 9)
+    pdf.cell(0, 5, f"Date of agreement: {date.today():%B %d, %Y}", new_x="LMARGIN", new_y="NEXT")
+
+    h(pdf, "1. Parties")
+    kv(pdf, "Lender", biz)
+    kv(pdf, "Borrower", borrower)
+    kv(pdf, "Address", addr)
+    kv(pdf, "Email", email)
+    if bank:
+        kv(pdf, "Disbursement bank", bank)
+
+    h(pdf, "2. Federal loan disclosures")
+    for k, v in [("Annual percentage rate (APR)", f"{r['apr'] * 100:.2f}%"),
+                 ("Finance charge (interest + fee)", money(r["finance_charge"])),
+                 ("Amount financed (net cash to Borrower)", money(r["net"])),
+                 ("Total of payments", money(r["total"]))]:
+        kv(pdf, k, v)
+
+    h(pdf, "3. Loan terms")
+    for k, v in [("Principal", money(principal)),
+                 ("Processing fee (2.50%, included in loan)", money(r["fee"])),
+                 (f"Total interest ({r['rate'] * 100:.2f}% per year, {'flat' if r['method'] == 'flat' else 'reducing balance'})", money(r["interest"])),
+                 ("Total repayment (principal + interest)", money(r["total"])),
+                 ("Total cost of loan (repayment + fee)", money(r["total_cost"])),
+                 ("Tenure", f"{months} months"),
+                 ("Monthly installment", money(r["emi"])),
+                 ("First installment due", first.strftime("%B %d, %Y")),
+                 ("Paid-off date (final installment)", r["last"].strftime("%B %d, %Y"))]:
+        kv(pdf, k, v)
+
+    h(pdf, "4. Payment schedule")
+    widths = [14, 32, 34, 34, 34, 38]
+    heads = ["Month", "Due date", "Payment", "Principal", "Interest", "Balance"]
+    pdf.set_fill_color(*NAVY)
+    pdf.set_text_color(255, 255, 255)
+    pdf.set_font("Helvetica", "B", 8.5)
+    for w, t in zip(widths, heads):
+        pdf.cell(w, 7, t, border=0, fill=True, align="C")
+    pdf.ln()
+    pdf.set_text_color(20, 32, 47)
+    pdf.set_font("Helvetica", "", 8.5)
+    for idx, row in enumerate(rows):
+        if idx % 2:
+            pdf.set_fill_color(245, 247, 250)
+        else:
+            pdf.set_fill_color(255, 255, 255)
+        vals = [str(row[0]), row[1]] + [money(x) for x in row[2:]]
+        for w, t in zip(widths, vals):
+            pdf.cell(w, 6, t, fill=True, align="C")
+        pdf.ln()
+    pdf.set_font("Helvetica", "B", 8.5)
+    tot = ["", "Totals", money(sum(x[2] for x in rows)), money(sum(x[3] for x in rows)), money(sum(x[4] for x in rows)), "$0.00"]
+    for w, t in zip(widths, tot):
+        pdf.cell(w, 6.5, t, border="T", align="C")
+    pdf.ln(8)
+
+    h(pdf, "5. Terms and conditions")
+    for i, (t, body) in enumerate(terms_for(r["method"]), 1):
+        pdf.set_font("Helvetica", "B", 9)
+        pdf.multi_cell(0, 5, f"5.{i} {t}", new_x="LMARGIN", new_y="NEXT")
+        pdf.set_font("Helvetica", "", 8.8)
+        pdf.multi_cell(0, 4.6, body, new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(1.5)
+
+    if pdf.get_y() > 220:
+        pdf.add_page()
+    h(pdf, "6. Signatures")
+    y = pdf.get_y()
+    pdf.image(io.BytesIO(signer), x=14, y=y, w=62)
+    pdf.set_y(y + 22)
+    pdf.set_draw_color(120, 130, 145)
+    pdf.set_font("Helvetica", "", 9)
+    pdf.cell(95, 6, f"Borrower: {borrower}", border="T")
+    pdf.cell(6, 6, "")
+    pdf.cell(0, 6, f"Signed electronically on {date.today():%B %d, %Y}", border="T", new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(10)
+    pdf.cell(95, 12, "", border="B")
+    pdf.cell(6, 12, "")
+    pdf.cell(0, 12, "", border="B", new_x="LMARGIN", new_y="NEXT")
+    pdf.cell(95, 5, f"For the Lender: {biz}")
+    return bytes(pdf.output())
+
+
+def name_parts(full):
+    t = full.split()
+    return (t[0], t[-1] if len(t) > 1 else "") if t else ("", "")
+
+
+def pdf_filename(full):
+    first, last = name_parts(full)
+    name = re.sub(r'[\\/:*?"<>|]+', "", f"{first} {last}").strip() or "Borrower"
+    return f"Loan Agreement {name}.pdf"
+
+
+def make_short(long_url, full_name):
+    """Ask TinyURL for a short link prefixed with AFPL21102026. Returns a URL or None."""
+    import urllib.parse
+    import urllib.request
+    first, last = name_parts(full_name)
+    clean = lambda x: re.sub(r"[^A-Za-z0-9]", "", x)
+    base = "_".join(p for p in (clean(first), clean(last)) if p)
+    prefix = f"AFPL21102026_{base}" if base else "AFPL21102026"
+    prefix = prefix[:24]
+    tries = [
+        f"{prefix}_{random.randint(100, 999)}",
+        f"{prefix}_{random.randint(1000, 9999)}",
+        f"AFPL21102026_{random.randint(10000, 99999)}",
+        None,
+    ]
+    for alias in tries:
+        api = "https://tinyurl.com" + urllib.parse.quote(long_url, safe="")
+        if alias:
+            api += "&alias=" + alias
+        try:
+            req = urllib.request.Request(api, headers={"User-Agent": "loan-agreement-app"})
+            out = urllib.request.urlopen(req, timeout=10).read().decode().strip()
+        except Exception as e:
+            out = getattr(e, "read", lambda: b"")().decode(errors="ignore").strip() or "Error: unreachable"
+        if out.startswith("http"):
+            return out
+        if "unreachable" in out:
+            return None
+    return None
+
+
+def secret(key):
+    try:
+        return st.secrets[key]
+    except Exception:
+        return None
+
+
+FKEY = secret("FERNET_KEY")
+ADMIN_PW = secret("ADMIN_PASSWORD")
+APP_URL = (secret("APP_URL") or "").rstrip("/")
+token = st.query_params.get("k") or st.query_params.get("t")
+
+
+def pack(d):
+    """Compact, encrypted, tamper-proof token (AES-GCM over zlib-compressed fields)."""
+    p = d["principal"]
+    raw = json.dumps([d["biz"], d["lic"], d["borrower"], d["email"], d["addr"], int(p) if p == int(p) else p,
+                      d["months"], d["rate"], date.fromisoformat(d["first"]).toordinal(),
+                      date.fromisoformat(d["exp"]).toordinal(),
+                      "f" if d.get("method") == "flat" else "r", d.get("bank", "")], separators=(",", ":")).encode()
+    nonce = os.urandom(12)
+    ct = AESGCM(base64.urlsafe_b64decode(FKEY)).encrypt(nonce, zlib.compress(raw, 9), None)
+    return base64.urlsafe_b64encode(nonce + ct).decode().rstrip("=")
+
+
+def unpack(tok):
+    b = base64.urlsafe_b64decode(tok + "=" * (-len(tok) % 4))
+    v = json.loads(zlib.decompress(AESGCM(base64.urlsafe_b64decode(FKEY)).decrypt(b[:12], b[12:], None)))
+    return dict(biz=v[0], lic=v[1], borrower=v[2], email=v[3], addr=v[4], principal=v[5], months=v[6],
+                rate=v[7], first=date.fromordinal(v[8]).isoformat(), exp=date.fromordinal(v[9]).isoformat(),
+                method="reducing" if len(v) > 10 and v[10] == "r" else "flat",
+                bank=v[11] if len(v) > 11 else "")
+
+
+def summary(principal, months, first, r, rows):
+    a, b, c = st.columns(3)
+    a.metric("Monthly payment", money(r["emi"]))
+    b.metric("APR", f"{r['apr'] * 100:.2f}%")
+    c.metric("Net cash to borrower", money(r["net"]))
+    a.metric("Processing fee (2.5%)", money(r["fee"]))
+    b.metric("Total interest", money(r["interest"]))
+    c.metric("Total repayment", money(r["total"]))
+    a.metric("Total cost of loan", money(r["total_cost"]))
+    b.metric("First payment", f"{first:%b %d, %Y}")
+    c.metric("Payoff date", f"{r['last']:%b %d, %Y}")
+    st.caption("Total cost of loan = total repayment + processing fee. "
+               + ("Interest is charged on the remaining balance." if r["method"] == "reducing"
+                  else "Interest is a flat amount on the original principal."))
+    df = pd.DataFrame(rows, columns=["Month", "Due date", "Payment", "Principal", "Interest", "Balance"])
+    st.dataframe(df.style.format({c: "${:,.2f}" for c in ["Payment", "Principal", "Interest", "Balance"]}),
+                 hide_index=True, width="stretch")
+
+
+# ---------------------------------------------------------------- borrower page
+if token:
+    if not FKEY:
+        st.error("This signing page is not configured yet.")
+        st.stop()
+    try:
+        try:
+            d = unpack(token)
+        except Exception:
+            d = json.loads(Fernet(FKEY).decrypt(token.encode()))  # links made by the earlier version
+    except Exception:
+        st.error("This link is not valid. Ask the lender for a new one.")
+        st.stop()
+    if date.fromisoformat(d["exp"]) < date.today():
+        st.error("This link has expired. Ask the lender for a new one.")
+        st.stop()
+    first = date.fromisoformat(d["first"])
+    r, rows = build(d["principal"], d["months"], first, d.get("rate", 8.0) / 100, d.get("method", "flat"))
+    st.title("Loan Agreement")
+    st.caption(f"{d['biz']} - {d['lic']}")
+    st.write(f"Prepared for **{d['borrower']}**. Please review everything below, then sign at the bottom.")
+    if d.get("bank"):
+        st.write(f"Disbursement bank: **{d['bank']}**")
+    summary(d["principal"], d["months"], first, r, rows)
+    with st.expander("Terms and conditions", expanded=False):
+        for i, (t, body) in enumerate(terms_for(r["method"]), 1):
+            st.markdown(f"**{i}. {t}**  \n{body}")
+    st.subheader("Sign")
+    with st.container(border=True):
+        st.write("Draw your signature in the box with your finger or mouse.")
+        sig = sig_pad(key="sig_pad", default=None)
+
 
 
