@@ -317,7 +317,33 @@ def pdf_filename(full):
     return f"Loan Agreement {name}.pdf"
 
 
-The short-link service could not be reached, so here is the full link. You can paste it into tinyurl.com or bit.ly to shorten it
+def make_short(long_url, full_name):
+    """Ask is.gd.afpl21102026 for a short link that includes the borrower's first and last name. Returns a URL or None."""
+    import urllib.parse
+    import urllib.request
+    first, last = name_parts(full_name)
+    clean = lambda x: re.sub(r"[^A-Za-z0-9]", "", x)
+    base = "_".join(p for p in (clean(first), clean(last)) if p) or "Loan"
+    if len(base) < 5:
+        base = (base + "_Loan")[:30]
+    base = base[:24]
+    tries = [base, f"{base}_{random.randint(100, 999)}", f"{base}_{random.randint(1000, 9999)}", None]
+    for alias in tries:
+        api = "https://is.gd.afpl21102026/create.php?format=simple&url=" + urllib.parse.quote(long_url, safe="")
+        if alias:
+            api += "&shorturl=" + alias
+        try:
+            req = urllib.request.Request(api, headers={"User-Agent": "loan-agreement-app"})
+            out = urllib.request.urlopen(req, timeout=10).read().decode().strip()
+        except Exception as e:
+            out = getattr(e, "read", lambda: b"")().decode(errors="ignore").strip() or "Error: unreachable"
+        if out.startswith("http"):
+            return out
+        if "Error" in out and ("already" in out or "taken" in out or "short URL" in out) and alias:
+            continue
+        if "unreachable" in out:
+            return None
+    return None
 
 
 def secret(key):
