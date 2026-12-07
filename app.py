@@ -317,35 +317,7 @@ def pdf_filename(full):
     return f"Loan Agreement {name}.pdf"
 
 
-def make_short(long_url, full_name):
-    """Ask TinyURL for a short link prefixed with AFPL21102026. Returns a URL or None."""
-    import urllib.parse
-    import urllib.request
-    first, last = name_parts(full_name)
-    clean = lambda x: re.sub(r"[^A-Za-z0-9]", "", x)
-    base = "_".join(p for p in (clean(first), clean(last)) if p)
-    prefix = f"AFPL21102026_{base}" if base else "AFPL21102026"
-    prefix = prefix[:24]
-    tries = [
-        f"{prefix}_{random.randint(100, 999)}",
-        f"{prefix}_{random.randint(1000, 9999)}",
-        f"AFPL21102026_{random.randint(10000, 99999)}",
-        None,
-    ]
-    for alias in tries:
-        api = "https://tinyurl.com" + urllib.parse.quote(long_url, safe="")
-        if alias:
-            api += "&alias=" + alias
-        try:
-            req = urllib.request.Request(api, headers={"User-Agent": "loan-agreement-app"})
-            out = urllib.request.urlopen(req, timeout=10).read().decode().strip()
-        except Exception as e:
-            out = getattr(e, "read", lambda: b"")().decode(errors="ignore").strip() or "Error: unreachable"
-        if out.startswith("http"):
-            return out
-        if "unreachable" in out:
-            return None
-    return None
+The short-link service could not be reached, so here is the full link. You can paste it into tinyurl.com or bit.ly to shorten it
 
 
 def secret(key):
