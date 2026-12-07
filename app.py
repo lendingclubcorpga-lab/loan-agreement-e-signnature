@@ -318,21 +318,21 @@ def pdf_filename(full):
 
 
 def make_short(long_url, full_name):
-    """Create a short link prefixed with AFPL21102026. Returns a URL or None."""
+    """Create a short link formatted as AFPL21102026-<BorrowerName>-<ID>."""
     import urllib.parse
     import urllib.request
     first, last = name_parts(full_name)
     clean = lambda x: re.sub(r"[^A-Za-z0-9]", "", x)
-    base = "-".join(p for p in (clean(first), clean(last)) if p)
-    prefix = f"AFPL21102026-{base}" if base else "AFPL21102026"
-    prefix = prefix[:24]
+    name_slug = "-".join(p for p in (clean(first), clean(last)) if p)
+    prefix = f"AFPL21102026-{name_slug}" if name_slug else "AFPL21102026"
+    prefix = prefix[:26]
     tries = [
         f"{prefix}-{random.randint(100, 999)}",
         f"{prefix}-{random.randint(1000, 9999)}",
         f"AFPL21102026-{random.randint(10000, 99999)}",
         None,
     ]
-    # 1. Primary: spoo.me (works on Streamlit Cloud without an API key and supports AFPL21102026 aliases)
+    # 1. Primary: spoo.me (supports hyphens and custom aliases without an API key)
     for alias in tries:
         payload = {"url": long_url}
         if alias:
@@ -357,8 +357,9 @@ def make_short(long_url, full_name):
         except Exception:
             continue
 
-    # 2. Backup: is.gd with a unique AFPL21102026 slug
-    for alias in [f"AFPL21102026_{random.randint(10000, 99999)}", None]:
+    # 2. Backup: is.gd (uses underscores instead of hyphens)
+    isgd_prefix = prefix.replace("-", "_")[:24]
+    for alias in [f"{isgd_prefix}_{random.randint(100, 999)}", f"AFPL21102026_{random.randint(10000, 99999)}", None]:
         api = "https://is.gd" + urllib.parse.quote(long_url, safe="")
         if alias:
             api += "&shorturl=" + alias
@@ -371,7 +372,6 @@ def make_short(long_url, full_name):
             continue
 
     return None
-
 
 def secret(key):
     try:
