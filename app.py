@@ -194,6 +194,8 @@ class Doc(FPDF):
         self.set_font("Helvetica", "", 8)
         self.set_text_color(110, 120, 135)
         self.cell(0, 6, f"{self.biz} - Loan Agreement - Page {self.page_no()}", align="C")
+
+
 def h(pdf, text):
     pdf.ln(2)
     pdf.set_font("Helvetica", "B", 11)
@@ -303,6 +305,7 @@ def make_pdf(biz, lic, borrower, addr, email, principal, months, first, r, rows,
     return bytes(pdf.output())
 
 
+
 def name_parts(full):
     t = full.split()
     return (t[0], t[-1] if len(t) > 1 else "") if t else ("", "")
@@ -315,24 +318,20 @@ def pdf_filename(full):
 
 
 def make_short(long_url, full_name):
-    """Ask TinyURL for a short link prefixed with AFPL21102026. Returns a URL or None."""
+    """Ask is.gd for a short link that includes the borrower's first and last name. Returns a URL or None."""
     import urllib.parse
     import urllib.request
     first, last = name_parts(full_name)
     clean = lambda x: re.sub(r"[^A-Za-z0-9]", "", x)
-    base = "_".join(p for p in (clean(first), clean(last)) if p)
-    prefix = f"AFPL21102026_{base}" if base else "AFPL21102026"
-    prefix = prefix[:24]
-    tries = [
-        f"{prefix}_{random.randint(100, 999)}",
-        f"{prefix}_{random.randint(1000, 9999)}",
-        f"AFPL21102026_{random.randint(10000, 99999)}",
-        None,
-    ]
+    base = "_".join(p for p in (clean(first), clean(last)) if p) or "Loan"
+    if len(base) < 5:
+        base = (base + "_Loan")[:30]
+    base = base[:24]
+    tries = [base, f"{base}_{random.randint(100, 999)}", f"{base}_{random.randint(1000, 9999)}", None]
     for alias in tries:
-        api = "https://tinyurl.com" + urllib.parse.quote(long_url, safe="")
+        api = "https://is.gd/create.php?format=simple&url=" + urllib.parse.quote(long_url, safe="")
         if alias:
-            api += "&alias=" + alias
+            api += "&shorturl=" + alias
         try:
             req = urllib.request.Request(api, headers={"User-Agent": "loan-agreement-app"})
             out = urllib.request.urlopen(req, timeout=10).read().decode().strip()
@@ -340,6 +339,8 @@ def make_short(long_url, full_name):
             out = getattr(e, "read", lambda: b"")().decode(errors="ignore").strip() or "Error: unreachable"
         if out.startswith("http"):
             return out
+        if "Error" in out and ("already" in out or "taken" in out or "short URL" in out) and alias:
+            continue
         if "unreachable" in out:
             return None
     return None
@@ -429,6 +430,80 @@ if token:
     with st.container(border=True):
         st.write("Draw your signature in the box with your finger or mouse.")
         sig = sig_pad(key="sig_pad", default=None)
+        ok = st.checkbox("I have read the disclosures and terms and agree to sign electronically.")
+        if ok and sig:
+            st.success("Signature captured.")
+            png = base64.b64decode(sig.split(",", 1)[1])
+            pdf = make_pdf(d["biz"], d["lic"], d["borrower"], d["addr"], d["email"], d["principal"],
+                           d["months"], first, r, rows, png, d.get("bank", ""))
+            st.download_button("Download signed agreement (PDF)", pdf, file_name=pdf_filename(d["borrower"]), mime="application/pdf")
+        else:
+            st.info("Download unlocks after your signature is captured.")
+    st.stop()
 
+# ---------------------------------------------------------------- lender page
+st.title("Loan Agreement Generator")
+st.caption("Lender console. Enter your own business details. No third-party trust seals are added.")
 
+if not (FKEY and ADMIN_PW):
+    st.error("Setup needed: add ADMIN_PASSWORD and FERNET_KEY to the app's secrets (see README).")
+    st.stop()
+if st.text_input("Lender password", type="password") != ADMIN_PW:
+    st.info("Enter the lender password to create agreement links.")
+    st.stop()
 
+with st.sidebar:
+    st.header("Lender")
+    biz = st.text_input("Business name", "ADVANCE AMERICA")
+    lic = st.text_input("License / registration no.", "License No.#100-4645")
+    st.header("Loan")
+    principal = st.number_input("Loan amount ($)", min_value=100.0, max_value=250000.0, value=5000.0, step=100.0)
+    months = st.slider("Tenure (months)", 12, 60, 36)
+    method_label = st.radio("Interest method", ["Reducing balance (standard)", "Flat rate"],
+                            help="Reducing balance charges interest only on the unpaid balance. Flat charges it on the full principal for the whole term.")
+    method = "reducing" if method_label.startswith("Reducing") else "flat"
+    rate = st.number_input("Interest rate (% per year)", min_value=1.0, max_value=36.0, value=8.0, step=0.25,
+                           help="Check the maximum rate allowed in your state.")
+    first = st.date_input("First installment date", value=add_months(date.today(), 1), min_value=date.today())
+    days = st.slider("Link valid for (days)", 1, 30, 1)
+
+r, rows = build(principal, months, first, rate / 100, method)
+summary(principal, months, first, r, rows)
+
+st.subheader("Borrower")
+with st.form("borrower_form", border=False):
+    c1, c2 = st.columns(2)
+    borrower = c1.text_input("Full name")
+    email = c2.text_input("Email")
+    addr = st.text_input("Address")
+    bank = st.text_input("Bank name", help="The borrower's bank where funds will be sent. Bank name only; do not enter account numbers here.")
+    go = st.form_submit_button("Generate link", type="primary")
+
+if go:
+    missing = [n for n, v in [("business name (left sidebar)", biz), ("full name", borrower), ("email", email),
+                              ("address", addr), ("bank name", bank)] if not v.strip()]
+    if missing:
+        st.error("Still missing: " + ", ".join(missing) + ".")
+    else:
+        payload = dict(biz=biz.strip(), lic=lic.strip(), borrower=borrower.strip(), email=email.strip(), bank=bank.strip(),
+                       addr=addr.strip(), principal=principal, months=months, rate=rate, method=method, first=first.isoformat(),
+                       exp=date.fromordinal(date.today().toordinal() + days).isoformat())
+        tok = pack(payload)
+        base = APP_URL or "https://YOUR-APP-URL.streamlit.app"
+        long_url = f"{base}/?k={tok}"
+        st.session_state["link"] = long_url
+        st.session_state["short"] = make_short(long_url, borrower.strip())
+if st.session_state.get("link"):
+    short = st.session_state.get("short")
+    if short:
+        st.write("Send this link to the borrower:")
+        st.code(short, language=None)
+    else:
+        st.warning("The short-link service could not be reached, so here is the full link. "
+                   "You can paste it into tinyurl.com or bit.ly to shorten it.")
+        st.code(st.session_state["link"], language=None)
+    st.caption("The link is encrypted, cannot be edited, and expires on the date set. "
+               "Signed copies are not stored here; the borrower downloads the PDF and should send it back to you.")
+    if short:
+        with st.expander("Full link (backup)"):
+            st.code(st.session_state["link"], language=None)
