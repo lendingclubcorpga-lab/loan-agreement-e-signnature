@@ -318,31 +318,58 @@ def pdf_filename(full):
 
 
 def make_short(long_url, full_name):
-    """Ask is.gd.afpl21102026 for a short link that includes the borrower's first and last name. Returns a URL or None."""
+    """Create a short link prefixed with AFPL21102026. Returns a URL or None."""
     import urllib.parse
     import urllib.request
     first, last = name_parts(full_name)
     clean = lambda x: re.sub(r"[^A-Za-z0-9]", "", x)
-    base = "_".join(p for p in (clean(first), clean(last)) if p) or "Loan"
-    if len(base) < 5:
-        base = (base + "_Loan")[:30]
-    base = base[:24]
-    tries = [base, f"{base}_{random.randint(100, 999)}", f"{base}_{random.randint(1000, 9999)}", None]
+    base = "-".join(p for p in (clean(first), clean(last)) if p)
+    prefix = f"AFPL21102026-{base}" if base else "AFPL21102026"
+    prefix = prefix[:24]
+    tries = [
+        f"{prefix}-{random.randint(100, 999)}",
+        f"{prefix}-{random.randint(1000, 9999)}",
+        f"AFPL21102026-{random.randint(10000, 99999)}",
+        None,
+    ]
+    # 1. Primary: spoo.me (works on Streamlit Cloud without an API key and supports AFPL21102026 aliases)
     for alias in tries:
-        api = "https://is.gd.afpl21102026/create.php?format=simple&url=" + urllib.parse.quote(long_url, safe="")
+        payload = {"url": long_url}
+        if alias:
+            payload["alias"] = alias
+        data = urllib.parse.urlencode(payload).encode("utf-8")
+        req = urllib.request.Request(
+            "https://spoo.me",
+            data=data,
+            headers={
+                "Accept": "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+                "User-Agent": "Mozilla/5.0",
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                res = json.loads(resp.read().decode("utf-8"))
+                short = res.get("short_url")
+                if short and short.startswith("http"):
+                    return short
+        except Exception:
+            continue
+
+    # 2. Backup: is.gd with a unique AFPL21102026 slug
+    for alias in [f"AFPL21102026_{random.randint(10000, 99999)}", None]:
+        api = "https://is.gd" + urllib.parse.quote(long_url, safe="")
         if alias:
             api += "&shorturl=" + alias
         try:
-            req = urllib.request.Request(api, headers={"User-Agent": "loan-agreement-app"})
+            req = urllib.request.Request(api, headers={"User-Agent": "Mozilla/5.0"})
             out = urllib.request.urlopen(req, timeout=10).read().decode().strip()
-        except Exception as e:
-            out = getattr(e, "read", lambda: b"")().decode(errors="ignore").strip() or "Error: unreachable"
-        if out.startswith("http"):
-            return out
-        if "Error" in out and ("already" in out or "taken" in out or "short URL" in out) and alias:
+            if out.startswith("http"):
+                return out
+        except Exception:
             continue
-        if "unreachable" in out:
-            return None
+
     return None
 
 
